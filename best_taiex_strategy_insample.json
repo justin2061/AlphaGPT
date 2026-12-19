@@ -1,0 +1,17 @@
+{
+  "formula": [
+    27,
+    26,
+    11,
+    2,
+    16,
+    18,
+    21,
+    7,
+    0,
+    0
+  ],
+  "selection": "in_sample_best",
+  "decoded": "GATE(DELAY1(RSI), RET20, NEG(SIGN(MA10(VOL_RATIO))))",
+  "in_sample_sortino": 1.5377808809280396
+}

@@ -10,7 +10,7 @@ from .ops import OPS_CONFIG
 from .data_loader import TaiexDataEngine
 from .model import AlphaGPT
 from .vm import StackVM
-from .backtest import futures_backtest_batch
+from .backtest import futures_backtest_batch, oos_evaluate
 
 
 class TaiexMiner:
@@ -30,7 +30,12 @@ class TaiexMiner:
 
         self.best_sortino = -10.0
         self.best_formula_tokens = None
-        self.history = {"step": [], "avg_reward": [], "best": [], "valid_rate": []}
+
+        # OOS-validated best (prevents overfitting)
+        self.best_oos_sharpe = -10.0
+        self.best_oos_formula = None
+
+        self.history = {"step": [], "avg_reward": [], "best": [], "valid_rate": [], "oos_sharpe": []}
 
     def _build_feature_names(self):
         return self.engine.feature_names + [cfg[0] for cfg in OPS_CONFIG]
@@ -130,65 +135,95 @@ class TaiexMiner:
             self.opt.step()
 
             valid_rate = len(valid_idx) / B if B > 0 else 0
-            self.history["step"].append(len(self.history["step"]))
+            step_num = len(self.history["step"])
+
+            # OOS validation every 50 steps
+            oos_sharpe = float("nan")
+            if step_num % 50 == 0 and self.best_formula_tokens is not None:
+                factor_all = self.solve_one(self.best_formula_tokens)
+                if factor_all is not None:
+                    stats = oos_evaluate(
+                        factor_all, self.engine.target_oto_ret,
+                        self.engine.raw_open, self.engine.raw_close,
+                        self.engine.dates, self.engine.split_idx,
+                    )
+                    oos_sharpe = stats["sharpe"]
+                    if oos_sharpe > self.best_oos_sharpe:
+                        self.best_oos_sharpe = oos_sharpe
+                        self.best_oos_formula = list(self.best_formula_tokens)
+                        tqdm.write(
+                            f"  [OOS] New best: Sharpe={oos_sharpe:.2f} "
+                            f"AnnRet={stats['ann_ret']:.1%} MaxDD={stats['max_dd']:.1%} "
+                            f"Formula={self.decode(self.best_oos_formula)}"
+                        )
+
+            self.history["step"].append(step_num)
             self.history["avg_reward"].append(rewards.mean().item())
             self.history["best"].append(self.best_sortino)
             self.history["valid_rate"].append(valid_rate)
+            self.history["oos_sharpe"].append(oos_sharpe if not (oos_sharpe != oos_sharpe) else None)
 
-            pbar.set_postfix({
+            postfix = {
                 "Valid": f"{valid_rate:.0%}",
                 "AvgRew": f"{rewards.mean():.2f}",
-                "Best": f"{self.best_sortino:.2f}",
-            })
+                "IS": f"{self.best_sortino:.2f}",
+            }
+            if self.best_oos_sharpe > -10:
+                postfix["OOS"] = f"{self.best_oos_sharpe:.2f}"
+            pbar.set_postfix(postfix)
 
     def decode(self, tokens=None):
-        """Decode token sequence into a human-readable formula string."""
+        """Decode token sequence into a human-readable formula string (reverse-Polish)."""
         if tokens is None:
             tokens = self.best_formula_tokens
         if tokens is None:
             return "N/A"
-        names = self._build_feature_names()
-        stream = list(tokens)
-
-        def _parse():
-            if not stream:
-                return ""
-            t = stream.pop(0)
-            if t < self.n_features:
-                return names[t]
-            args = [_parse() for _ in range(self.op_arity.get(t + self.n_features - self.n_features, 1))]
-            op_idx = t - self.n_features
-            if op_idx < len(OPS_CONFIG):
-                return f"{OPS_CONFIG[op_idx][0]}({','.join(args)})"
-            return "?"
-
-        # Tokens are reversed-Polish; decode accordingly
-        stream_rev = list(reversed(tokens))
+        feat_names = self.engine.feature_names
         stack = []
-        for t in tokens:
+        for t in reversed(tokens):
             if t < self.n_features:
-                stack.append(names[t])
+                stack.append(feat_names[t])
             else:
                 op_idx = t - self.n_features
                 if op_idx < len(OPS_CONFIG):
                     arity = OPS_CONFIG[op_idx][2]
                     if len(stack) >= arity:
                         args = [stack.pop() for _ in range(arity)]
-                        stack.append(f"{OPS_CONFIG[op_idx][0]}({', '.join(args)})")
+                        joined = ", ".join(args)
+                        stack.append(f"{OPS_CONFIG[op_idx][0]}({joined})")
                     else:
                         stack.append("?")
         return stack[-1] if stack else "N/A"
 
     def save(self, path="best_taiex_strategy.json"):
+        # Use OOS-validated formula if available, otherwise in-sample best
+        use_oos = self.best_oos_formula is not None and self.best_oos_sharpe > 0
+        formula = self.best_oos_formula if use_oos else self.best_formula_tokens
+        label = "oos_validated" if use_oos else "in_sample_only"
+
         result = {
-            "formula": self.best_formula_tokens,
-            "sortino": self.best_sortino,
-            "decoded": self.decode(),
+            "formula": formula,
+            "selection": label,
+            "decoded": self.decode(formula),
+            "in_sample_sortino": self.best_sortino,
+            "oos_sharpe": self.best_oos_sharpe if self.best_oos_sharpe > -10 else None,
             "features": self.engine.feature_names,
         }
         with open(path, "w") as f:
             json.dump(result, f, indent=2, ensure_ascii=False)
-        print(f"Saved to {path}")
+
+        # Also save the in-sample best separately for comparison
+        if use_oos and self.best_formula_tokens != formula:
+            is_result = {
+                "formula": self.best_formula_tokens,
+                "selection": "in_sample_best",
+                "decoded": self.decode(self.best_formula_tokens),
+                "in_sample_sortino": self.best_sortino,
+            }
+            with open(path.replace(".json", "_insample.json"), "w") as f:
+                json.dump(is_result, f, indent=2, ensure_ascii=False)
+
+        print(f"Saved ({label}) to {path}")
 
         with open("taiex_training_history.json", "w") as f:
             json.dump(self.history, f)
