@@ -1,0 +1,32 @@
+{
+  "formula": [
+    27,
+    12,
+    19,
+    10,
+    4,
+    9,
+    22,
+    13,
+    1,
+    5
+  ],
+  "selection": "oos_validated",
+  "decoded": "GATE(ADD(DELTA1(TREND), ATR_RATIO), CLOSE_POS, MA20(SUB(RET5, VOL_CLUSTER)))",
+  "in_sample_sortino": 1.5377808809280396,
+  "oos_sharpe": 0.914753739790643,
+  "features": [
+    "RET1",
+    "RET5",
+    "RET20",
+    "OVERNIGHT",
+    "ATR_RATIO",
+    "VOL_CLUSTER",
+    "LOG_VOL",
+    "VOL_RATIO",
+    "PRESSURE",
+    "CLOSE_POS",
+    "TREND",
+    "RSI"
+  ]
+}
