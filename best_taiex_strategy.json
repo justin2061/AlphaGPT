@@ -1,0 +1,30 @@
+{
+  "formula": [
+    24,
+    27,
+    15,
+    4,
+    8,
+    2,
+    12,
+    17,
+    4,
+    2
+  ],
+  "sortino": 1.3576791286468506,
+  "decoded": "RET20",
+  "features": [
+    "RET1",
+    "RET5",
+    "RET20",
+    "OVERNIGHT",
+    "ATR_RATIO",
+    "VOL_CLUSTER",
+    "LOG_VOL",
+    "VOL_RATIO",
+    "PRESSURE",
+    "CLOSE_POS",
+    "TREND",
+    "RSI"
+  ]
+}
